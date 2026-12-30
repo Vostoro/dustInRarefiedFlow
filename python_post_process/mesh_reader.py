@@ -38,9 +38,7 @@ class MeshReader:
         point_normals=False
         )
         self.inside_point = self.mesh.cell_centers().points[0]
-        print('Creating signed distance function')
         self.signed_distance = self.build_signed_distance()
-        print('Creating leaving mesh event')
         self.leaving_mesh_event = self.build_leaving_mesh_event()
 
     def get_interpolators(self):

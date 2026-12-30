@@ -7,10 +7,12 @@ Log/*
 SpaceSave/*
 python_post_process/*
 VV-full-plume-inboard-3D-he-massinflow-absorbingWall-hpc-template/*
+fluid-nocircle-symmetry-refined2-openfoam.msh
 
 !python_post_process/main.py
 !python_post_process/physics.py
-!python_post_process/multi_controller.py
-!python_post_process/single_controller.py
+!python_post_process/controller.py
 !python_post_process/plotter.py
 !python_post_process/mesh_reader.py
+.vscode/launch.json
+foam.foam

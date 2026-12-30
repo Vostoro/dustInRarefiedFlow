@@ -11,6 +11,7 @@ from scipy.interpolate import NearestNDInterpolator
 
 @dataclass
 class PhysicalModel:
+    gas : str
     dust_diameter: float
     dust_density : float
     dust_temperature: float
@@ -20,7 +21,7 @@ class PhysicalModel:
     signed_distance: Callable
 
     def __post_init__(self):
-        self.molecular_mass, self.collision_diameter, self.heat_capacity_ratio, self.gas_constant = self.set_constants('He')
+        self.molecular_mass, self.collision_diameter, self.heat_capacity_ratio, self.gas_constant = self.set_constants(self.gas)
         self.dust_surface = np.pi * (self.dust_diameter / 2) ** 2
         dust_volume = (np.pi/6) * self.dust_diameter**3
         self.dust_mass = dust_volume * self.dust_density
@@ -83,7 +84,24 @@ class PhysicalModel:
 
         return [vel[0], vel[1], vel[2], acc[0], acc[1], acc[2]]
 
-    def reflect_at_wall(self, pos, vel, surface, e=1.0, eps=1e-9):
+    def combined_derives(self, t, Y):
+        '''
+        Calls the particle_derives for N particles instead of single one and returns a flattened array of time derivatives
+        [vx1, vy1, vz1, ax1, ay1, az1...]
+
+        t : float
+            current time, used for purposes of solve_ivp
+        Y : np.ndarray
+            flattened array of current positions and velocities in the format [x1, y1, z1, vx1, vy1, vz1...]
+        '''
+        N = int(len(Y)/6)
+        states = Y.reshape(N, 6)
+        derivatives = np.empty_like(states)
+        for i in range(N):
+            derivatives[i] = self.particle_derives(t, states[i])
+        return derivatives.ravel()
+    
+    def reflect_at_wall(self, pos, vel, surface, e=0.2, eps=1e-9):
         """
         Returns position and velocity; position moved deeper inside, normal velocity component reflected
         pos : array_like
@@ -117,20 +135,38 @@ class PhysicalModel:
 
         # Normal component of velocity relative to outward normal
         vn = np.dot(vel, n) # X * Y * cos(theta)
-
+        
         # Reflect only if moving outward
         if vn > 0:
+            e = self.calculate_restitution_coefficient(vel)  # Calculate restitution coefficient based on Hertzian contact theory
+            if e < 0.05:  # If the restitution coefficient is too low, treat it as a sticking collision
+                e = 0.0
+            elif e > 1:  # If the restitution coefficient is too high, throw a warning and set it to 1.0
+                print(f"Warning: Restitution coefficient {e} is greater than 1.")
+                e = 0.95
             vel = vel - (1.0 + e) * vn * n  # Multiplying by n, to convert scalar vn to 3-d vector; (1 + e) - 1 is to cancel the current speed; e  - speed inwards
 
-        #if np.linalg.norm(vel) < calculate_adhesion_velocity(): # If the velocity is below adhesion threshold - stop the particle
-            #vel = np.zeros(3)
-            #print(f"Adhesion velocity: {calculate_adhesion_velocity()}")
-        #print(f"Yield velocity: {calculate_yield_velocity()}")
-            #print(f"Particle has velocity: {np.linalg.norm(vel)}")
-        # Push the particle slightly back inside the domain
         pos = pos - 2.0 * eps * n
 
         return pos, vel
+        
+    def calculate_restitution_coefficient(self, vel):    # Sun W. The dynamic effect on mechanical contacts between nanoparticles // Nanoscale. 2013. Т. 5, № 24. С. 12658.
+        nu_1 = 0.28  # Poisson's ratio for tungsten
+        nu_2 = 0.27   # Poisson's ratio for SS
+        E_1 = 411e9 # Young moduli, in Pa, tungsten
+        E_2 = 197e9
+
+        H0 = 350 # Kg / mm^2
+        Kh = 10 # Kg / mm^2
+        P0 = H0 + Kh / np.sqrt(self.dust_diameter * 10 **3 ) # Particle hardness and or averaged contact pressure?? Vashi U. K., Armstrong R. W., Zima G. E. The hardness and grain size of consolidated fine tungsten powder // Metall Trans. 1970. Т. 1, № 6. С. 1769–1771.
+        # P0 is in Kg/mm^2, convert to Pa
+        P0 = P0 *  1e6  # Pa
+
+        E_star = 1 / ( (1 - nu_1 ** 2) / E_1 + (1 - nu_2 ** 2) / E_2 )  # Effective Young's modulus for two materials in contact
+        rho = self.dust_density
+        V = np.linalg.norm(vel)
+        e = 1.444 * np.sqrt(P0/E_star) * (rho * V**2 / P0) ** (-1/8)  # Coefficient of restitution for elastic collision, based on Hertzian contact theory
+        return e
 
     def get_cell_normal(self, surface, cell_id):      
         """
